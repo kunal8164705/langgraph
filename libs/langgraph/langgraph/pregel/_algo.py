@@ -126,6 +126,7 @@ class Call:
         "cache_policy",
         "callbacks",
         "timeout",
+        "heartbeat",
     )
 
     func: Callable
@@ -134,6 +135,7 @@ class Call:
     cache_policy: CachePolicy | None
     callbacks: Callbacks
     timeout: TimeoutPolicy | None
+    heartbeat: Callable[[], None] | None
 
     def __init__(
         self,
@@ -144,6 +146,7 @@ class Call:
         cache_policy: CachePolicy | None,
         callbacks: Callbacks,
         timeout: TimeoutPolicy | None = None,
+        heartbeat: Callable[[], None] | None = None,
     ) -> None:
         self.func = func
         self.input = input
@@ -151,6 +154,7 @@ class Call:
         self.cache_policy = cache_policy
         self.callbacks = callbacks
         self.timeout = timeout
+        self.heartbeat = heartbeat
 
 
 def should_interrupt(
@@ -889,6 +893,10 @@ def prepare_push_task_functional(
                 run_id=str(rid) if (rid := config.get("run_id")) else None,
             ),
         )
+        if call.heartbeat is not None:
+            # Progress in the task counts toward the caller's idle_timeout, as a
+            # subgraph's does through its merged runtime.
+            runtime = runtime.override(heartbeat=call.heartbeat)
         return PregelExecutableTask(
             name,
             call.input,

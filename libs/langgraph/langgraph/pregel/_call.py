@@ -14,7 +14,12 @@ from typing import Any, Generic, TypeVar, cast
 from langchain_core.runnables import Runnable
 from typing_extensions import ParamSpec
 
-from langgraph._internal._constants import CONF, CONFIG_KEY_CALL, RETURN
+from langgraph._internal._constants import (
+    CONF,
+    CONFIG_KEY_CALL,
+    CONFIG_KEY_RUNTIME,
+    RETURN,
+)
 from langgraph._internal._runnable import (
     RunnableCallable,
     RunnableSeq,
@@ -27,6 +32,7 @@ from langgraph._internal._timeout import (
 )
 from langgraph.config import get_config
 from langgraph.pregel._write import ChannelWrite, ChannelWriteEntry
+from langgraph.runtime import Runtime, _no_op_heartbeat
 from langgraph.types import CachePolicy, RetryPolicy, TimeoutPolicy
 
 ##
@@ -287,6 +293,11 @@ def _call_with_options(
         raise sync_timeout_unsupported(name, kind="Task")
     config = get_config()
     impl = config[CONF][CONFIG_KEY_CALL]
+    extra: dict[str, Any] = {}
+    # Inside an idle-timed attempt, the task's heartbeat refreshes the caller's.
+    runtime = config[CONF].get(CONFIG_KEY_RUNTIME)
+    if isinstance(runtime, Runtime) and runtime.heartbeat is not _no_op_heartbeat:
+        extra["heartbeat"] = runtime.heartbeat
     fut = impl(
         func,
         (args, kwargs),
@@ -294,5 +305,6 @@ def _call_with_options(
         cache_policy=cache_policy,
         callbacks=config["callbacks"],
         timeout=timeout,
+        **extra,
     )
     return fut

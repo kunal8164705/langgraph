@@ -57,7 +57,7 @@ from langgraph.pregel._retry import (
     run_with_retry,
 )
 from langgraph.pregel.protocol import StreamProtocol
-from langgraph.runtime import DEFAULT_RUNTIME, ExecutionInfo, Runtime
+from langgraph.runtime import DEFAULT_RUNTIME, ExecutionInfo, Runtime, get_runtime
 from langgraph.types import (
     Command,
     PregelExecutableTask,
@@ -1542,6 +1542,56 @@ async def test_entrypoint_timeout_e2e():
 
     with pytest.raises(NodeTimeoutError):
         await slow_workflow.ainvoke(1)
+
+
+@task
+async def _heartbeating_task(beats: int) -> str:
+    for _ in range(beats):
+        await asyncio.sleep(0.03)
+        get_runtime().heartbeat()
+    return "done"
+
+
+@task
+async def _silent_task() -> str:
+    await asyncio.sleep(0.3)
+    return "done"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("refresh_on", ["auto", "heartbeat"])
+async def test_task_heartbeat_refreshes_entrypoint_idle_timeout(refresh_on):
+    @entrypoint(timeout=TimeoutPolicy(idle_timeout=0.1, refresh_on=refresh_on))
+    async def workflow(x: int) -> str:
+        return await _heartbeating_task(10)
+
+    assert await workflow.ainvoke(1) == "done"
+
+
+@pytest.mark.anyio
+async def test_task_heartbeat_refreshes_node_idle_timeout():
+    async def node(state: _TimeoutState) -> _TimeoutState:
+        await _heartbeating_task(10)
+        return {"x": state["x"] + 1}
+
+    graph = (
+        StateGraph(_TimeoutState)
+        .add_node("node", node, timeout=TimeoutPolicy(idle_timeout=0.1))
+        .add_edge(START, "node")
+        .compile()
+    )
+
+    assert await graph.ainvoke({"x": 1}) == {"x": 2}
+
+
+@pytest.mark.anyio
+async def test_silent_task_still_trips_entrypoint_idle_timeout():
+    @entrypoint(timeout=TimeoutPolicy(idle_timeout=0.1))
+    async def workflow(x: int) -> str:
+        return await _silent_task()
+
+    with pytest.raises(NodeTimeoutError):
+        await workflow.ainvoke(1)
 
 
 class _MessageStreamState(TypedDict):
